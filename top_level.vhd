@@ -19,28 +19,7 @@ entity top_level is
   );
 end top_level;
 
-architecture Behavioral of top_level is
-
-  -- ROM with static message
-  type t_rom is array (0 to 15) of std_logic_vector(7 downto 0);
-  signal s_rom : t_rom := (
-    x"43", -- C
-    x"41", -- A
-    x"20", -- <space>
-    x"69", -- i
-    x"73", -- s
-    x"20", -- <space>
-    x"61", -- a
-    x"77", -- w
-    x"65", -- e
-    x"73", -- s
-    x"6F", -- o
-    x"6D", -- m
-    x"65", -- e
-    x"21", -- !
-    x"0D", -- CR (Carriage Return)
-    x"0A"  -- LF (Line Feed)
-  );  
+architecture Behavioral of top_level is    
 
   -- MPG
   signal s_mpg_out : std_logic_vector(4  downto 0) := b"0_0000";
@@ -80,8 +59,9 @@ architecture Behavioral of top_level is
   end component;
   
   -- Message controller
-  signal s_index   : std_logic_vector(3 downto 0) := (others => '0');
-  signal s_sending : std_logic                    := '0';
+  signal s_index      : std_logic_vector(1 downto 0)  := (others => '0');
+  signal s_sending    : std_logic                     := '0';
+   signal s_last_sent : std_logic_vector(15 downto 0) := (others => '0');
 
   -- TX path
   signal s_tx_data  : std_logic_vector(7 downto 0);
@@ -140,27 +120,41 @@ begin
     tx      => s_tx_line
   );
 
-  s_tx_data    <= s_rom(conv_integer(s_index));
   uart_rxd_out <= s_tx_line;
-  uart_cts     <= '0'; -- we're not receiving; always say "ready"
-  
+  uart_cts     <= '0';
+
+  -- Pick which byte to send based on the current index
+  process(s_index, s_last_sent)
+  begin
+    case s_index is
+      when "00" => s_tx_data <= s_last_sent(15 downto 8);  -- first ASCII char
+      when "01" => s_tx_data <= s_last_sent( 7 downto 0);  -- second ASCII char
+      when "10" => s_tx_data <= x"0D";                     -- CR
+      when "11" => s_tx_data <= x"0A";                     -- LF
+    end case;
+  end process;
+
+  -- SSD: upper 4 digits = last sent value, lower 4 digits = current switches
+  s_digits <= s_last_sent & sw;
+
+  -- Controller
   process(clk)
   begin
     if rising_edge(clk) then
-      if s_mpg_out(1) = '1' then          -- BTN(1) = reset
-        s_sending  <= '0';
-        s_index    <= (others => '0');
-        s_tx_rdy_d <= '1';
+      if s_mpg_out(1) = '1' then
+        s_sending   <= '0';
+        s_index     <= "00";
+        s_tx_rdy_d  <= '1';
+        s_last_sent <= (others => '0');
       else
         s_tx_rdy_d <= s_tx_rdy;
 
         if s_mpg_out(0) = '1' and s_sending = '0' then
-          -- BTN(0) pressed: kick off a new transmission
-          s_sending <= '1';
-          s_index   <= (others => '0');
+          s_sending   <= '1';
+          s_index     <= "00";
+          s_last_sent <= sw;
         elsif s_sending = '1' and s_tx_rdy = '1' and s_tx_rdy_d = '0' then
-          -- Rising edge of tx_rdy = the byte we just sent has finished
-          if s_index = 15 then -- Length of message to be transmitted
+          if s_index = 3 then
             s_sending <= '0';
           else
             s_index <= s_index + 1;
@@ -169,9 +163,9 @@ begin
       end if;
     end if;
   end process;
-  
+
   led(0)  <= s_sending;
   led(1)  <= s_tx_rdy;
-  led(15) <= uart_rts;  
+  led(15) <= uart_rts;
 
 end Behavioral;
