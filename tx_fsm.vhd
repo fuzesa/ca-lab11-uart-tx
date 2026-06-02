@@ -51,7 +51,7 @@ begin
     if baud_en = '1' then
       case state is
         when st_idle =>
-          if tx_en = '1' and cts = '0' then
+          if tx_en = '1' then
             next_state <= st_start;
           end if;
         when st_start =>
